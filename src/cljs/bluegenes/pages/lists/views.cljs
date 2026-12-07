@@ -51,8 +51,8 @@
                     (debounced value))]
     (fn []
       (let [type-names @(subscribe [:lists/type-names])
-            items (for [{:keys [title type size status]} (vals @(subscribe [:lists/by-id]))
-                        :when (and title (not= status "TO_UPGRADE"))]
+            items (for [{:keys [title type size status] :as item} (vals @(subscribe [:lists/by-id]))
+                        :when (and title (not (folder? item)) (not= status "TO_UPGRADE"))]
                     {:key title
                      :label title
                      :meta (str (.toLocaleString size) " " (get type-names type type))
