@@ -616,3 +616,45 @@
         white-space: normal;
         overflow-wrap: anywhere;
     }}
+
+// Tool cards: the tools' loading message (.agr-loading) becomes a 3px
+// progress bar along the bottom edge of the card. The text stays in the
+// DOM for screen readers.
+.report-item { position: relative; }
+.report-item .agr-loading {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-size: 0;
+    color: transparent;
+    background: var(--agr-primary-light);
+    border-radius: 0 0 var(--agr-radius) var(--agr-radius);
+
+    &::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 35%;
+        height: auto;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        background: var(--agr-primary);
+        animation: agr-progress 1.2s ease-in-out infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        &::before { width: 100%; opacity: 0.6; animation: none; }
+    }
+}
+@keyframes agr-progress {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(290%); }
+}
