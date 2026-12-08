@@ -21,16 +21,23 @@
              :checked selected?
              :name "keyword-search"}]))
 
+(defn- field-label
+  "Readable label for a summary field path: \"Organism > Short Name\" becomes \"Organism\"."
+  [model path]
+  (let [parts (drop 1 (im-path/display-name model path))]
+    (if (and (> (count parts) 1) (#{"Short Name" "Name"} (last parts)))
+      (str/join " " (butlast parts))
+      (str/join " " parts))))
+
 (defn row-structure
-  "This method abstracts away most of the common components for all the result-row baby methods."
+  "Shared frame of a result row: optional checkbox, type badge, then `contents`."
   [row-data contents]
   (let [{:keys [id type] :as result} (:result row-data)
         category-filter? (subscribe [:search/category-filter?])
         selected?        (subscribe [:search/am-i-selected? id])]
-    ;;Todo: Add a conditional row highlight on selected rows.
     [:div.result
      {:on-click #(dispatch [::route/navigate ::route/report {:type type :id id}])
-      :class (if @selected? "selected")}
+      :class (when @selected? "selected")}
      (when @category-filter?
        [result-selection-control result])
      [:span.result-type {:class (str "type-" type)} type]
@@ -45,14 +52,14 @@
            result-fields (into {}
                                (map (fn [[k v]] [(str type "." (name k)) v]))
                                fields)]
-       [:div.details
-        (into [:ul]
-              (keep (fn [path]
-                      (when-let [field (find result-fields path)]
-                        [:li
-                         [:h6.default-description (str/join " > " (drop 1 (im-path/display-name model path)))]
-                         [:div.default-value
-                          (when-let [v (not-empty (str (val field)))]
-                            (into [:span]
-                                  (highlight-substring v (:search-term row-data) :searchterm)))]]))
-                    (get summary-fields (keyword type))))]))])
+       (into [:dl.details]
+             (keep (fn [path]
+                     (when-let [v (some-> (get result-fields path) str not-empty)]
+                       (let [label (field-label model path)]
+                         [:div.field {:class [(when (= label "Organism") "organism")
+                                              (cond (> (count v) 80) "full"
+                                                    (> (count v) 28) "wide")]}
+                          [:dt label]
+                          (into [:dd]
+                                (highlight-substring v (:search-term row-data) :searchterm))]))))
+             (get summary-fields (keyword type)))))])
