@@ -99,58 +99,6 @@
                                    (str title " (" size ")")
                                    [:div.fade-background]]}]]))]))
 
-(defn other-mines []
-  (let [expanded-mines* (reagent/atom #{})]
-    (fn []
-      (let [mines @(subscribe [::subs/report-homologues])
-            {:keys [type]} @(subscribe [:panel-params])]
-        (when (= type "Gene")
-          [entry (merge
-                  {:title "Other mines"}
-                  (when (empty? mines)
-                    {:error "This mine does not have any neighbours."}))
-           (doall
-            (for [[mine-kw {:keys [mine loading? homologues error]}] (sort-by (comp name key) mines)
-                  :let [expanded? (@expanded-mines* mine-kw)]]
-              ^{:key (name mine-kw)}
-              [:li.other-mine
-               (-> [:div [:strong.mine (:name mine)]]
-                   (into (cond
-                           loading?
-                           [[mini-loader "tiny"]]
-
-                           error
-                           [[poppable {:data error
-                                       :children [:span "Error"]}]]
-
-                           (seq homologues)
-                           (for [[organism genes] (cond->> homologues
-                                                    (not expanded?) (take entries-to-show))]
-                             (into [:div
-                                    [:span.organism organism]]
-                                   (for [gene genes
-                                         :let [nom (some gene [:symbol :primaryIdentifier :secondaryIdentifier])]]
-                                     (if (:external? mine)
-                                       [:a {:target "_blank"
-                                            :href (str (:url mine) "/report.do?id=" (:id gene))}
-                                        nom
-                                        [icon-comp "external"]]
-                                       [:a {:href (route/href ::route/report {:mine mine-kw
-                                                                              :type "Gene"
-                                                                              :id (:id gene)})}
-                                        nom]))))
-
-                           :else
-                           [[:span "No results"]]))
-                   (cond-> (and (> (count homologues) entries-to-show) (not expanded?))
-                     (conj [:a.show-all-homologues
-                            {:on-click #(swap! expanded-mines* conj mine-kw)
-                             :role "button"}
-                            (let [remaining (- (count homologues) entries-to-show)]
-                              (str "Show " remaining " more organism" (when (> remaining 1) "s")))])))
-
-               [mine-icon mine]]))])))))
-
 (defn data-sources []
   (let [sources @(subscribe [::subs/report-sources])
         {:keys [rootClass]} @(subscribe [::subs/report-summary])]
@@ -203,7 +151,6 @@
     [:div.sidebar-entry.col-sm-12.visible-sm-block.visible-md-block
      [actions true]]
     [lists-containing]
-    [other-mines]
     [:div.clearfix.visible-sm-block.visible-md-block]
     [data-sources]
     [external-resources]]])
