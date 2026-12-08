@@ -98,16 +98,6 @@
       has-fasta? :fasta/fetch
       sequence-class? :fasta/none)))
 
-(defn lookup-value
-  "Takes a gene summary response and returns the values best used for a LOOKUP
-  query, as a vector of value, extraValue and primaryIdentifier (nil when the
-  gene has none)."
-  [summary]
-  (let [results (first (views->results summary))]
-    [(some results [:primaryIdentifier :secondaryIdentifier :symbol])
-     (some results [:organism.shortName :organism.name])
-     (:primaryIdentifier results)]))
-
 (reg-event-fx
  :handle-report-summary
  [document-title]
@@ -131,8 +121,6 @@
                        [:fetch-fasta mine-kw type id])
                      (when (= type "Gene")
                        [:report-alliance-summary/start [mine-kw type id]])
-                     (when (= type "Gene")
-                       [::fetch-homologues [mine-kw type id] (lookup-value summary)])
                      (when (and (= type "Gene")
                                 (get-in db [:mines mine-kw :service :model :classes :Gene :collections :homologues]))
                        [:report-other-mines/start [mine-kw type id]])
@@ -352,112 +340,3 @@
    (cond-> db
      (current-report? db report-key)
      (assoc-in [:report :external-links] links))))
-
-(defn env->registry
-  "Adds keys where they're expected for a registry mine to a configured mine."
-  [env-mine]
-  (assoc env-mine
-         :namespace (-> env-mine :id name)
-         :url (-> env-mine :service :root)))
-
-(defn shim-homologue-path
-  [mine-namespace]
-  (case mine-namespace
-    "phytomine" "homolog.gene"
-    "homologues.homologue"))
-
-(defn homologue-constraint
-  "Constraint matching the gene's homologues in a mine. With a primaryIdentifier
-  it is a ONE OF over `mine-ids/candidates` (bare and CURIE forms), because a
-  LOOKUP on the bare identifier misses mines that store CURIEs (AllianceMine
-  SGD:S000001855, FlyMine for a yeast gene) and the organism extraValue only
-  narrows a LOOKUP. Without one, or on the phytomine shim, it is a LOOKUP."
-  [mine-ns value extraValue primary-id]
-  (let [ids (mine-ids/candidates primary-id)]
-    (if (and (seq ids) (not= mine-ns "phytomine"))
-      {:path (str (shim-homologue-path mine-ns) ".primaryIdentifier")
-       :op "ONE OF"
-       :values ids}
-      {:path (shim-homologue-path mine-ns)
-       :op "LOOKUP"
-       :value value
-       :extraValue extraValue})))
-
-(defn homologue-query
-  [[value extraValue primary-id] {mine-ns :namespace ?organisms :organisms :as _mine}]
-  {:from "Gene"
-   :select ["id"
-            "symbol"
-            "primaryIdentifier"
-            "secondaryIdentifier"
-            "organism.shortName"]
-   :where (cond-> [(homologue-constraint mine-ns value extraValue primary-id)]
-            (seq ?organisms) ; Won't exist for env mines.
-            (conj {:path "organism"
-                   :op "LOOKUP"
-                   :value (string/join ", " ?organisms)}))})
-
-(reg-event-fx
- ::fetch-homologues
- (fn [{db :db} [_ [mine-kw :as report-key] lookup]]
-   (let [env-mines (into {} (map #(update % 1 env->registry)
-                                 (get-in db [:env :mines])))
-         registry-mines (get db :registry)
-         neighbourhood (set (get-in registry-mines [mine-kw :neighbours]))
-         ;; Neighbourhood is empty in the scenario that current mine isn't on the registry.
-         ;; That means we can't tell its neighbours, so we use env mines instead.
-         neighbour-mines (if (empty? neighbourhood)
-                           ;; `merge-with merge` does a merge with a depth of
-                           ;; one. This means mine properties from the registry
-                           ;; will be kept unless an env mine defines the same
-                           ;; property (as opposed to all registry properties
-                           ;; being replaced by only env properties).
-                           (merge-with merge
-                                       ;; If env-mines are in the registry, we want their extra metadata.
-                                       (select-keys registry-mines (keys env-mines))
-                                       env-mines)
-                           (merge-with merge
-                                       (into {}
-                                             (remove (fn [[_ {:keys [neighbours]}]]
-                                                       (empty? (set/intersection neighbourhood (set neighbours))))
-                                                     registry-mines))
-                                       ;; We interpret the env mines as more final than registry, and prefer the env namespace and url (service root).
-                                       env-mines))]
-     {:dispatch-n (for [mine (-> neighbour-mines (dissoc mine-kw) vals)]
-                    [::fetch-mine-homologues
-                     report-key
-                     {:root (:url mine)
-                      :model {:name "genomic"}}
-                     (homologue-query lookup mine)
-                     mine])})))
-
-(reg-event-fx
- ::fetch-mine-homologues
- (fn [{db :db} [_ report-key service query mine]]
-   (let [mine-kw (-> mine :namespace keyword)]
-     {:db (assoc-in db [:report :homologues mine-kw]
-                    {:mine mine
-                     :loading? true})
-      :im-chan {:chan (fetch/rows service query {:format "json"})
-                :on-success [::handle-mine-homologues report-key mine-kw]
-                :on-failure [::handle-mine-homologues-failure report-key mine-kw]}})))
-
-(reg-event-db
- ::handle-mine-homologues
- (fn [db [_ report-key mine-kw res]]
-   (cond-> db
-     (current-report? db report-key)
-     (update-in [:report :homologues mine-kw] assoc
-                :loading? false
-                :homologues (when (seq (:results res))
-                              (group-by :organism.shortName (views->results res)))))))
-
-(reg-event-db
- ::handle-mine-homologues-failure
- (fn [db [_ report-key mine-kw res]]
-   (cond-> db
-     (current-report? db report-key)
-     (update-in [:report :homologues mine-kw] assoc
-                :loading? false
-                :error (or (get-in res [:body :error])
-                           "Error response to query")))))
