@@ -53,13 +53,18 @@
       (reason gene-views) (assoc :self (reason gene-views))
       (reason ortholog-views) (assoc :orthologs (reason ortholog-views)))))
 
+(defn taxon-id
+  "Taxon id as a digit string: 7227 and \"NCBITaxon:7227\" both give \"7227\"."
+  [v]
+  (some->> v str (re-find #"\d+")))
+
 (defn row->gene
   "Row in the order of `gene-views`."
-  [[primary-identifier symbol short-name taxon-id]]
+  [[primary-identifier symbol short-name taxon]]
   {:primaryIdentifier primary-identifier
    :symbol symbol
    :shortName short-name
-   :taxonId (some-> taxon-id str)})
+   :taxonId (taxon-id taxon)})
 
 (defn rows->genes
   "Distinct genes from a `fetch/rows` json response using `gene-views`."
@@ -92,12 +97,26 @@
    :mousemine #{"10090"}
    :humanmine #{"9606"}})
 
+(def home-species
+  "Short names for `home-taxa`, used when a gene comes without a taxon id
+  (AllianceMine returns no Gene.organism.taxonId for some species)."
+  {:flymine #{"D. melanogaster"}
+   :wormmine #{"C. elegans"}
+   :yeastmine #{"S. cerevisiae"}
+   :mousemine #{"M. musculus"}
+   :humanmine #{"H. sapiens"}})
+
 (defn home-mine-for?
-  "Whether `mine-kw` is a reference mine for the organism of `gene`. True for a
-  mine without home taxa and for a gene without a taxon id."
-  [mine-kw {:keys [taxonId]}]
-  (let [taxa (get home-taxa mine-kw)]
-    (or (nil? taxa) (str/blank? taxonId) (contains? taxa taxonId))))
+  "Whether `mine-kw` is a reference mine for the organism of `gene`, by taxon
+  id, or by short name when the gene has no taxon id. True for a mine listed
+  in neither map."
+  [mine-kw {:keys [taxonId shortName]}]
+  (let [taxa (get home-taxa mine-kw)
+        species (get home-species mine-kw)]
+    (cond
+      (not (str/blank? taxonId)) (or (nil? taxa) (contains? taxa taxonId))
+      species (contains? species shortName)
+      :else true)))
 
 (defn covering-mines
   "Mine keywords, sorted by name, whose organisms cover the organism of `gene`
@@ -181,11 +200,16 @@
   homologues of its own species (paralogs)."
   [self orthologs]
   (let [self-ids (set (map :primaryIdentifier self))
-        self-taxa (set (keep #(not-empty (:taxonId %)) self))]
+        self-taxa (set (keep #(not-empty (:taxonId %)) self))
+        self-species (set (keep #(not-empty (:shortName %)) self))
+        same-species? (fn [{:keys [taxonId shortName]}]
+                        (if (str/blank? taxonId)
+                          (contains? self-species shortName)
+                          (contains? self-taxa taxonId)))]
     (into (mapv #(assoc % :self? true) self)
           (->> orthologs
                (remove (comp self-ids :primaryIdentifier))
-               (remove (comp self-taxa :taxonId))
+               (remove same-species?)
                (sort-by (juxt :shortName #(or (:symbol %) (:primaryIdentifier %))))))))
 
 ;; Events.
@@ -279,9 +303,9 @@
  (fn [{db :db} [_ mine-kw {:keys [results]}]]
    {:db (assoc-in db [:other-mines :organisms mine-kw]
                   {:status :done
-                   :organisms (mapv (fn [[short-name taxon-id]]
+                   :organisms (mapv (fn [[short-name taxon]]
                                       {:shortName short-name
-                                       :taxonId (some-> taxon-id str)})
+                                       :taxonId (taxon-id taxon)})
                                     results)})
     :dispatch [::maybe-plan (get-in db [:report :key])]}))
 
