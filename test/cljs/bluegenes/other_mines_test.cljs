@@ -313,3 +313,17 @@
   (testing "paralogs of the current gene's species are dropped"
     (is (= [(assoc mouse :self? true) worm]
            (om/order-genes [mouse] [(assoc mouse :primaryIdentifier "MGI:9") worm])))))
+
+(deftest species-fallback
+  (let [xenopus {:primaryIdentifier "Xenbase:1" :shortName "X. tropicalis" :taxonId nil}
+        fly {:primaryIdentifier "FB:1" :shortName "D. melanogaster" :taxonId nil}
+        orgs {:flymine [{:shortName "X. tropicalis"} {:shortName "D. melanogaster"}]
+              :alliancemine [{:shortName "X. tropicalis"}]}]
+    (testing "a gene without a taxon id goes only to the mine of its species"
+      (is (= [:alliancemine] (om/covering-mines orgs xenopus)))
+      (is (= [:flymine] (om/covering-mines orgs fly))))))
+
+(deftest taxon-normalising
+  (is (= "7227" (om/taxon-id 7227)))
+  (is (= "7227" (om/taxon-id "NCBITaxon:7227")))
+  (is (nil? (om/taxon-id nil))))
