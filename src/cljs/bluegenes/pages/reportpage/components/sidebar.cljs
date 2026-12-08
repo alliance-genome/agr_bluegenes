@@ -5,6 +5,7 @@
             [bluegenes.components.bootstrap :refer [poppable]]
             [bluegenes.pages.reportpage.subs :as subs]
             [bluegenes.pages.reportpage.events :as events]
+            [bluegenes.pages.reportpage.other-mines :as other-mines]
             [bluegenes.route :as route]
             [bluegenes.components.loader :refer [mini-loader]]
             [bluegenes.components.navbar.nav :refer [mine-icon]]
@@ -99,6 +100,61 @@
                                    (str title " (" size ")")
                                    [:div.fade-background]]}]]))]))
 
+(defn- mine-rows
+  "Panel rows grouped by mine: [mine-kw mine-name rows], sorted by mine name."
+  [rows]
+  (->> (group-by :mine-kw rows)
+       (map (fn [[mine-kw rs]] [mine-kw (:mine-name (first rs)) rs]))
+       (sort-by second)))
+
+(defn- mine-genes
+  "Found genes of one mine as [organism genes] pairs, in row order."
+  [rows]
+  (->> rows
+       (filter #(= :found (:status %)))
+       (partition-by (comp :shortName :gene))
+       (map (fn [rs] [(-> rs first :gene :shortName) rs]))))
+
+(defn other-mines
+  "The gene and its orthologs in the other Alliance mines, grouped by mine.
+  Data from `bluegenes.pages.reportpage.other-mines`."
+  []
+  (let [{:keys [loading? rows unavailable orthologs-reason]} @(subscribe [::other-mines/panel])
+        mines @(subscribe [:registry+configured-mines])
+        {:keys [type]} @(subscribe [:panel-params])]
+    (when (and (= type "Gene") (or loading? (seq rows) (seq unavailable) orthologs-reason))
+      [:div.sidebar-entry.col-sm-6.col-lg-12
+       [:h4 "Other mines"]
+       (if loading?
+         [mini-loader "tiny"]
+         (into [:ul]
+               (for [[mine-kw mine-name rs] (mine-rows rows)
+                     :let [found (mine-genes rs)
+                           pending? (some #(#{:queued :loading} (:status %)) rs)
+                           errors (keep #(when (= :error (:status %)) (:message %)) rs)]]
+                 ^{:key (name mine-kw)}
+                 [:li.other-mine
+                  (-> [:div [:strong.mine mine-name]]
+                      (into (for [[organism genes] found]
+                              (into [:div [:span.organism organism]]
+                                    (for [{:keys [gene id symbol self?]} genes]
+                                      [:a {:href (route/href ::route/report {:mine mine-kw
+                                                                             :type "Gene"
+                                                                             :id id})
+                                           :title (when self? "This gene")}
+                                       (or symbol (:symbol gene) (:primaryIdentifier gene))]))))
+                      (cond->
+                        pending? (conj [mini-loader "tiny"])
+                        (seq errors) (conj [poppable {:data (first errors)
+                                                      :children [:span.text-danger "Error"]}])
+                        (and (empty? found) (not pending?) (empty? errors))
+                        (conj [:span.no-results "No orthologs found"])))
+                  [mine-icon (get mines mine-kw)]])))
+       (when (seq unavailable)
+         [:p.agr-note (str "Unavailable: " (str/join ", " unavailable))])
+       (when orthologs-reason
+         [:p.agr-note (str "Orthologs not listed. " orthologs-reason ".")])])))
+
 (defn data-sources []
   (let [sources @(subscribe [::subs/report-sources])
         {:keys [rootClass]} @(subscribe [::subs/report-summary])]
@@ -151,6 +207,7 @@
     [:div.sidebar-entry.col-sm-12.visible-sm-block.visible-md-block
      [actions true]]
     [lists-containing]
+    [other-mines]
     [:div.clearfix.visible-sm-block.visible-md-block]
     [data-sources]
     [external-resources]]])

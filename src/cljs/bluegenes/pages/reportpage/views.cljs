@@ -10,7 +10,6 @@
             [bluegenes.components.tools.views :as tools]
             [bluegenes.pages.reportpage.events :as events]
             [bluegenes.pages.reportpage.subs :as subs]
-            [bluegenes.pages.reportpage.other-mines :as other-mines]
             [bluegenes.pages.reportpage.alliance-summary :as alliance-summary]
             [bluegenes.components.cart :as cart]
             [im-tables.views.core :as im-table]
@@ -162,48 +161,6 @@
                                      "tool"     tool-report)]]
              ^{:key id}
              [report-comp child]))]]))]))
-
-(defn other-mines-status [{:keys [status message]}]
-  (case status
-    :found nil
-    :not-found [:span.text-muted "not found"]
-    :error [poppable {:data message :children [:span.text-danger "error"]}]
-    [mini-loader "tiny"]))
-
-(defn other-mines-panel []
-  (let [{:keys [loading? rows unavailable skipped orthologs-reason]} @(subscribe [::other-mines/panel])]
-    (when (or loading? (seq rows) (seq unavailable) (seq skipped) orthologs-reason)
-      [section
-       {:title "In other Alliance mines"
-        :id "other-alliance-mines"}
-       (cond
-         loading? [mini-loader "tiny"]
-         :else
-         [:table.agr-table.agr-table-sm.other-alliance-mines
-          [:thead
-           [:tr [:th "Species"] [:th "Symbol"] [:th "Mine"]]]
-          [:tbody
-           (for [{:keys [gene mine-kw mine-name self? id] :as row} rows
-                 :let [nom (some gene [:symbol :primaryIdentifier])]]
-             ^{:key (str mine-kw "/" (:primaryIdentifier gene))}
-             [:tr
-              [:td (:shortName gene)]
-              [:td nom (when self? [:span.text-muted " (this gene)"])]
-              [:td (if (= :found (:status row))
-                     [:a {:href (route/href ::route/report {:mine mine-kw
-                                                            :type "Gene"
-                                                            :id id})}
-                      (str (or (:symbol row) nom) " in " mine-name)]
-                     [:span mine-name " " [other-mines-status row]])]])]])
-       (when (seq unavailable)
-         [:p.agr-note.other-alliance-mines-unavailable
-          "Unavailable: " (str/join ", " unavailable)])
-       (when (seq skipped)
-         [:p.agr-note.other-alliance-mines-skipped
-          "Skipped. " (str/join ". " (map :reason skipped)) "."])
-       (when orthologs-reason
-         [:p.agr-note.other-alliance-mines-orthologs
-          "Orthologs not listed. " orthologs-reason "."])])))
 
 (defn summary-location [[label value]]
   [:<>
@@ -425,7 +382,6 @@
                [:div.col-sm-9.col-md-10.col-lg-8
                 [heading]
                 [summary]
-                [report]
-                [other-mines-panel]]
+                [report]]
                [:div.col-lg-2.visible-lg-block.sidebar-container
                 [sidebar/main]]]])]))

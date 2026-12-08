@@ -81,11 +81,31 @@
              (= taxonId (:taxonId organism))))
          organisms)))
 
+(def home-taxa
+  "Taxon ids each Alliance mine is the reference for. The MOD mines also store
+  genes of other species as homologue entries; a gene is only looked up in the
+  mine of its own species. Mines not listed here are matched on their organisms."
+  {:alliancemine #{"9606" "10090" "10116" "7955" "7227" "6239" "559292" "4932" "8355" "8364"}
+   :flymine #{"7227"}
+   :wormmine #{"6239"}
+   :yeastmine #{"559292" "4932"}
+   :mousemine #{"10090"}
+   :humanmine #{"9606"}})
+
+(defn home-mine-for?
+  "Whether `mine-kw` is a reference mine for the organism of `gene`. True for a
+  mine without home taxa and for a gene without a taxon id."
+  [mine-kw {:keys [taxonId]}]
+  (let [taxa (get home-taxa mine-kw)]
+    (or (nil? taxa) (str/blank? taxonId) (contains? taxa taxonId))))
+
 (defn covering-mines
-  "Mine keywords, sorted by name, whose organisms cover the organism of `gene`."
+  "Mine keywords, sorted by name, whose organisms cover the organism of `gene`
+  and that are a reference mine for it (see `home-taxa`)."
   [organisms-by-mine gene]
   (->> organisms-by-mine
-       (filter (fn [[_ organisms]] (covers? organisms gene)))
+       (filter (fn [[mine-kw organisms]]
+                 (and (covers? organisms gene) (home-mine-for? mine-kw gene))))
        (map key)
        (sort-by name)
        (vec)))
@@ -110,26 +130,37 @@
   (str/escape (str s) xml-escapes))
 
 (defn lookup-query
-  "Query finding the gene in a target mine by any of `candidates`, restricted to
-  the organism of `gene`."
-  [candidates {:keys [shortName taxonId]}]
-  {:from "Gene"
-   :select ["Gene.id" "Gene.primaryIdentifier" "Gene.symbol"]
-   :where [{:path "Gene.primaryIdentifier"
-            :op "ONE OF"
-            :values (mapv escape-xml candidates)}
-           (if (str/blank? taxonId)
-             {:path "Gene.organism.shortName" :op "=" :value shortName}
-             {:path "Gene.organism.taxonId" :op "=" :value taxonId})]})
+  "Query finding the gene in a target mine by any of `candidates`, or by its
+  symbol, restricted to the organism of `gene`. The symbol covers mines with
+  other identifier schemes (HumanMine keys genes by NCBI number, not HGNC)."
+  [candidates {:keys [shortName taxonId symbol]}]
+  (let [organism (if (str/blank? taxonId)
+                   {:path "Gene.organism.shortName" :op "=" :value shortName :code "C"}
+                   {:path "Gene.organism.taxonId" :op "=" :value taxonId :code "C"})
+        by-id {:path "Gene.primaryIdentifier"
+               :op "ONE OF"
+               :values (mapv escape-xml candidates)
+               :code "A"}]
+    (cond-> {:from "Gene"
+             :select ["Gene.id" "Gene.primaryIdentifier" "Gene.symbol"]
+             :where [by-id organism]}
+      (not (str/blank? symbol))
+      (assoc :where [by-id {:path "Gene.symbol" :op "=" :value symbol :code "B"} organism]
+             :constraintLogic "(A or B) and C"))))
 
 (defn pick-resolved
-  "First row, in candidate order, whose primary identifier is a candidate.
+  "First row, in candidate order, whose primary identifier is a candidate, else
+  the first row whose symbol equals `symbol` (ignoring case).
   Rows are [id primaryIdentifier symbol]. Returns {:id :symbol} or nil."
-  [candidates rows]
-  (some (fn [candidate]
-          (when-let [[id _ symbol] (first (filter #(= candidate (second %)) rows))]
-            {:id id :symbol symbol}))
-        candidates))
+  ([candidates rows] (pick-resolved candidates rows nil))
+  ([candidates rows symbol]
+   (let [row->result (fn [[id _ sym]] {:id id :symbol sym})]
+     (or (some (fn [candidate]
+                 (some-> (first (filter #(= candidate (second %)) rows)) row->result))
+               candidates)
+         (when-not (str/blank? symbol)
+           (some-> (first (filter #(= (str/lower-case symbol) (str/lower-case (str (nth % 2)))) rows))
+                   row->result))))))
 
 (defn panel-rows
   "Rows for the panel: one per gene and covering mine, with lookup status."
@@ -146,12 +177,15 @@
 
 (defn order-genes
   "The current gene first, then orthologs by organism and symbol. The current
-  gene is dropped from the orthologs if it is listed there."
+  gene is dropped from the orthologs if it is listed there, and so are
+  homologues of its own species (paralogs)."
   [self orthologs]
-  (let [self-ids (set (map :primaryIdentifier self))]
+  (let [self-ids (set (map :primaryIdentifier self))
+        self-taxa (set (keep #(not-empty (:taxonId %)) self))]
     (into (mapv #(assoc % :self? true) self)
           (->> orthologs
                (remove (comp self-ids :primaryIdentifier))
+               (remove (comp self-taxa :taxonId))
                (sort-by (juxt :shortName #(or (:symbol %) (:primaryIdentifier %))))))))
 
 ;; Events.
@@ -300,7 +334,7 @@
        {:im-chan {:chan (fetch/rows (mine-service db mine-kw)
                                     (lookup-query candidates gene)
                                     {:format "json"})
-                  :on-success [::lookup-success report-key task candidates]
+                  :on-success [::lookup-success report-key task candidates (:symbol gene)]
                   :on-failure [::lookup-failure report-key task]}}))))
 
 (defn- settle
@@ -314,9 +348,9 @@
 
 (reg-event-fx
  ::lookup-success
- (fn [{db :db} [_ report-key task candidates {:keys [results]}]]
+ (fn [{db :db} [_ report-key task candidates gene-symbol {:keys [results]}]]
    (settle db report-key task
-           (if-let [{:keys [id symbol]} (pick-resolved candidates results)]
+           (if-let [{:keys [id symbol]} (pick-resolved candidates results gene-symbol)]
              {:status :found :id id :symbol symbol}
              {:status :not-found}))))
 

@@ -89,11 +89,23 @@
 (deftest queries
   (is (= {:from "Gene"
           :select ["Gene.id" "Gene.primaryIdentifier" "Gene.symbol"]
-          :where [{:path "Gene.primaryIdentifier" :op "ONE OF" :values ["WB:2" "2"]}
-                  {:path "Gene.organism.taxonId" :op "=" :value "6239"}]}
+          :where [{:path "Gene.primaryIdentifier" :op "ONE OF" :values ["WB:2" "2"] :code "A"}
+                  {:path "Gene.symbol" :op "=" :value "b" :code "B"}
+                  {:path "Gene.organism.taxonId" :op "=" :value "6239" :code "C"}]
+          :constraintLogic "(A or B) and C"}
          (om/lookup-query ["WB:2" "2"] worm)))
-  (is (= {:path "Gene.organism.shortName" :op "=" :value "D. melanogaster"}
-         (second (:where (om/lookup-query ["X:3"] no-taxon))))))
+  (is (= {:path "Gene.organism.shortName" :op "=" :value "D. melanogaster" :code "C"}
+         (second (:where (om/lookup-query ["X:3"] no-taxon)))))
+  (testing "without a symbol there is no symbol constraint"
+    (is (nil? (:constraintLogic (om/lookup-query ["X:3"] no-taxon))))))
+
+(deftest symbol-fallback
+  (is (= {:id 7 :symbol "PAX6"}
+         (om/pick-resolved ["HGNC:8620"] [[7 "5080" "PAX6"]] "Pax6")))
+  (testing "an identifier match wins over a symbol match"
+    (is (= {:id 1 :symbol "x"}
+           (om/pick-resolved ["A:1"] [[2 "9" "Pax6"] [1 "A:1" "x"]] "Pax6"))))
+  (is (nil? (om/pick-resolved ["A:1"] [[2 "9" "Other"]] "Pax6"))))
 
 (deftest ordering
   (is (= [(assoc mouse :self? true) worm no-taxon]
@@ -289,3 +301,15 @@
      (rf/dispatch [::om/genes-success [:alliancetestmine "Gene" "7"] :orthologs {:results []}])
      (is (true? (get-in @app-db [:report :other-mines :planned?])))
      (is (= [] (get-in @app-db [:report :other-mines :queue]))))))
+
+(deftest home-mines
+  (testing "a MOD mine holding homologue copies of another species is not used for it"
+    (is (= [:mousemine]
+           (om/covering-mines {:mousemine [{:taxonId "10090"}]
+                               :humanmine [{:taxonId "10090"} {:taxonId "9606"}]}
+                              mouse))))
+  (testing "a mine without home taxa is matched on its organisms"
+    (is (= [:other] (om/covering-mines {:other [{:taxonId "10090"}]} mouse))))
+  (testing "paralogs of the current gene's species are dropped"
+    (is (= [(assoc mouse :self? true) worm]
+           (om/order-genes [mouse] [(assoc mouse :primaryIdentifier "MGI:9") worm])))))
