@@ -621,6 +621,11 @@
 // progress bar along the bottom edge of the card. The text stays in the
 // DOM for screen readers.
 .report-item { position: relative; }
+
+// Tool output sits inside the card with the same side padding as the heading.
+.report-item > .report-item-tool {
+    padding: var(--agr-space-3);
+}
 .report-item .agr-loading {
     position: absolute;
     left: 0;

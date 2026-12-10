@@ -362,7 +362,7 @@
              :ws-failure "This may be due to a network error, invalid URL or server issues. Please verify that the URL is correct and try again later.")]
        (when-let [msg (not-empty ?message)]
          [:pre msg])
-       [:a.btn.btn-primary.btn-lg
+       [:a.agr-btn-primary
         {:href (route/href ::route/home)}
         "Go to homepage"]]]]))
 
